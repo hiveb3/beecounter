@@ -10,9 +10,10 @@ RUN=/opt/hive-block-producer/run-with-key.sh
 cd "$DIR"
 # lib.sh: the VPS copy still looks for the old Italian publish messages, the repo copy matches publish.js
 for f in pollen-cup.js pollen-autovote.js lib.sh approve.sh; do
-  curl -fsSL "$RAW/$f" -o "$f.new"
-  case $f in *.js) node --check "$f.new";; *.sh) bash -n "$f.new"; chmod +x "$f.new";; esac
-  mv "$f.new" "$f"
+  tmp="new.$f"                                   # keeps the extension: Node 22 refuses --check on unknown ones
+  curl -fsSL "$RAW/$f" -o "$tmp"
+  case $f in *.js) node --check "$tmp";; *.sh) bash -n "$tmp"; chmod +x "$tmp";; esac
+  mv "$tmp" "$f"
 done
 [ -f pollen-autovote.json ] || echo '{}' > pollen-autovote.json
 
