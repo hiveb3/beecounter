@@ -248,7 +248,8 @@ function addAutovote(list, account, days, now, why) {
     `## 🍯 Honey back`, '',
     votes.length ? ['| Pollinator | Why | Post | Bee | Result |', '|---|---|---|---|---|',
       ...votes.map(v => `| @${v.account} | ${v.reason} | ${v.post ? `[link](/@${v.post})` : '-'} | ${v.bee ? '@' + v.bee : '-'} | ${v.result} |`)].join('\n') : '_Nobody reached 3 grains this week._', '',
-    ...(Object.keys(excluded).length ? [`<sub>Entries not eligible this week: ${Object.entries(excluded).map(([a, w]) => `@${a} (${w})`).join(', ')}.</sub>`, ''] : []),
+    // not-eligible entries are only counted here (details stay in results.json): nobody gets named for a low reputation
+    ...(Object.keys(excluded).length ? [`<sub>${Object.keys(excluded).length} entries not eligible this week (reputation under ${MIN_REP}, account younger than ${MIN_AGE_D} days or inactive for ${ACTIVE_D} days).</sub>`, ''] : []),
     `Want to join? Reply 🌼 under [the contest post](${contest}) and give a 100% upvote to the swarm posts you find useful.`, '',
     `<sub>Counted from on-chain data by [pollen-cup.js](https://github.com/hiveb3/beecounter/blob/main/pollen-cup.js) (open source, AI-generated with Claude, reviewed by a human). Wrong number? Show me the transaction and I'll fix it in public.</sub>`, '',
     '---', '',
