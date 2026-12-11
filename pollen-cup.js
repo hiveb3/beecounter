@@ -73,7 +73,11 @@ async function rootPosts(author, since) {
 async function entrants() {
   const set = new Map();                                  // account -> entry time
   for (const [a, p] of SEASON.posts) {
-    let d; try { d = await client.call('bridge', 'get_discussion', { author: a, permlink: p }); } catch { d = null; }
+    let d = null;
+    for (let i = 0; i < 3 && !d; i++) {
+      try { d = await client.call('bridge', 'get_discussion', { author: a, permlink: p }); }
+      catch (e) { if (/does not exist|not found/i.test(e.message)) break; await new Promise(r => setTimeout(r, 3000)); }
+    }
     if (!d) { log(`contest post not found: @${a}/${p}`); continue; }
     for (const c of Object.values(d)) {
       if (c.depth === 0 || !c.body.includes('🌼')) continue;
