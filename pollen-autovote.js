@@ -45,6 +45,7 @@ function reload() {
 function mana(acc) {
   const max = Number(acc.vesting_shares.split(' ')[0]) + Number(acc.received_vesting_shares.split(' ')[0])
     - Number(acc.delegated_vesting_shares.split(' ')[0]);
+  if (!(max > 0)) return 0;                              // empty account (e.g. delegations expired)
   const m = acc.voting_manabar, el = Date.now() / 1000 - m.last_update_time;
   return Math.min(100, (Number(m.current_mana) / 1e6 + max * el / 432000) / max * 100);
 }
