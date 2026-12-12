@@ -5,7 +5,9 @@
 // The list lives in pollen-autovote.json ({ "account": { "until": "2026-12-28T00:30:00Z", "why": "..." } }),
 // written by pollen-cup.js and re-read every minute. Expired entries are ignored.
 // Followers of the @pollenpatron trail (peakd.com/me/autovote) follow these upvotes if they chose to.
-// Rules: 100% vote, root posts only, edits ignored, never a post already voted by another swarm bee
+// Vote weight: @pollenpatron spends at most DAILY_BUDGET full votes in any 24 h (20% mana a day = what it regains)
+// and never votes under MIN_MANA; the budget is shared by the authors on the list: weight = budget / authors (1%..100%).
+// Rules: root posts only, edits ignored, never a post already voted by another swarm bee
 // (one swarm vote per post, see swarm-policy.md).
 // Run: pm2 start /opt/hive-block-producer/run-with-key.sh --name pollen-autovote -- /root/beecounter/pollen-autovote.js
 // Kill switch: create /root/beecounter/POLLEN_STOP
@@ -14,7 +16,8 @@ const fs = require('fs');
 const path = require('path');
 
 const VOTER = 'pollenpatron';
-const WEIGHT = 10000;
+const DAILY_BUDGET = 10;                                             // full votes per 24 h
+const MIN_MANA = 60;
 const LIST = path.join(__dirname, 'pollen-autovote.json');
 const STATE = path.join(__dirname, 'pollen-autovote-state.json');
 const STOP = path.join(__dirname, 'POLLEN_STOP');
@@ -39,13 +42,27 @@ function reload() {
   authors = next;
 }
 
+function mana(acc) {
+  const max = Number(acc.vesting_shares.split(' ')[0]) + Number(acc.received_vesting_shares.split(' ')[0])
+    - Number(acc.delegated_vesting_shares.split(' ')[0]);
+  const m = acc.voting_manabar, el = Date.now() / 1000 - m.last_update_time;
+  return Math.min(100, (Number(m.current_mana) / 1e6 + max * el / 432000) / max * 100);
+}
+
+const used24h = () => Object.values(state.voted)                       // full votes spent in the last 24 h
+  .filter(v => v && v.weight && Date.now() - Date.parse(v.at) < 86400e3).reduce((s, v) => s + v.weight / 10000, 0);
+
 async function vote(author, permlink) {
   const id = `${author}/${permlink}`;
   if (state.voted[id] || fs.existsSync(STOP)) return;
-  state.voted[id] = new Date().toISOString(); save();
+  const weight = Math.max(100, Math.min(10000, Math.floor(DAILY_BUDGET / Math.max(1, authors.size) * 100) * 100));
+  if (used24h() + weight / 10000 > DAILY_BUDGET) { log(`daily budget used up, skip @${id}`); return; }
+  const [acc] = await client.database.getAccounts([VOTER]);
+  if (mana(acc) < MIN_MANA) { log(`mana ${mana(acc).toFixed(1)}% < ${MIN_MANA}%, skip @${id}`); return; }
+  state.voted[id] = { at: new Date().toISOString(), weight }; save();
   try {
-    const r = await client.broadcast.vote({ voter: VOTER, author, permlink, weight: WEIGHT }, key);
-    log(`voted ${VOTER} 100% on @${id} (tx ${r.id})`);
+    const r = await client.broadcast.vote({ voter: VOTER, author, permlink, weight }, key);
+    log(`voted ${VOTER} ${weight / 100}% on @${id} (tx ${r.id})`);
   } catch (e) {
     if (/already voted|same as existing/i.test(e.message)) log(`already voted @${id}`);
     else { log(`vote FAILED @${id}: ${e.message}`); delete state.voted[id]; save(); }
