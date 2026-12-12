@@ -9,6 +9,10 @@
 //   - 1 pollen grain also for every reblog of a distinct swarm post made during the week (still in place)
 //   - 1 pollen grain = a 100% upvote on a swarm root post, cast while the post was less than 7 days old;
 //     distinct posts only, max 10 grains a week; removed or reduced votes don't count (current state is read)
+//   - witness bonus: +1 point, once per season, to every eligible entrant who votes @hive3 as witness
+//   - referral bonus: a NEW @hive3 witness voter (vote cast during the season, never voted before) replies "🗳️ @referrer"
+//     under a contest post -> the referrer gets 3 (dolphin, own HP >= 5k), 6 (orca, >= 50k) or 20 (whale, >= 500k) points
+//     in the week of the vote; bonus points are outside the 10-grains cap and count as draw tickets
 //   - Honey back: 3+ grains in a week -> one 100% vote from ONE swarm bee on the entrant's latest post
 //   - Pollen Cup: 3 winners a week, drawn among grains with the id of the first block after the week end
 //     -> extra bee vote on their second latest post + 7 days of auto-upvotes from @pollenpatron
@@ -48,7 +52,9 @@ const MAX_GRAINS = 10, HONEY_MIN = 3, WINNERS = 3, MONTHLY = 3;
 const WEEK = 7 * 86400e3, DAY = 86400e3;
 const VOTE_WINDOW = 7 * DAY;                     // a grain counts only if the post was < 7 days old
 const HONEY_MAX_AGE = 6 * DAY;                   // never vote in the last 24 h before payout
-const MIN_MANA = 50;                             // a bee votes only with at least 50% voting mana
+const MIN_MANA = 50;
+const WITNESS = 'hive3';
+const REFERRAL = [[500000, 20, 'whale'], [50000, 6, 'orca'], [5000, 3, 'dolphin']];   // own HP -> points                             // a bee votes only with at least 50% voting mana
 
 const NODES = ['https://api.hive.blog', 'https://api.deathwing.me', 'https://api.openhive.network'];
 const client = new Client(NODES, { timeout: 15000, failoverThreshold: 2 });
@@ -74,6 +80,7 @@ async function rootPosts(author, since) {
 
 async function entrants() {
   const set = new Map();                                  // account -> entry time
+  const refs = new Map();                                 // new witness voter -> referrer (first declaration wins)
   for (const [a, p] of SEASON.posts) {
     let d = null;
     for (let i = 0; i < 3 && !d; i++) {
@@ -81,14 +88,17 @@ async function entrants() {
       catch (e) { if (/does not exist|not found/i.test(e.message)) break; await new Promise(r => setTimeout(r, 3000)); }
     }
     if (!d) { log(`contest post not found: @${a}/${p}`); continue; }
-    for (const c of Object.values(d)) {
-      if (c.depth === 0 || !c.body.includes('🌼')) continue;
+    for (const c of Object.values(d).sort((x, y) => ts(x.created) - ts(y.created))) {
+      if (c.depth === 0) continue;
+      const m = c.body.match(/🗳\uFE0F?\s*@?([a-z][a-z0-9.-]{2,15})/i);
+      if (m && !refs.has(c.author) && !FAMILY.includes(c.author)) refs.set(c.author, m[1].toLowerCase().replace(/[.-]+$/, ''));
+      if (!c.body.includes('🌼')) continue;
       if (FAMILY.includes(c.author)) continue;
       const t = ts(c.created);
       if (!set.has(c.author) || t < set.get(c.author)) set.set(c.author, t);
     }
   }
-  return set;
+  return { set, refs };
 }
 
 async function eligibility(account, now) {
@@ -129,6 +139,23 @@ async function reblogged(account, from, to) {          // reblogs of swarm posts
     start = first - 1;
   }
   return [...found];
+}
+
+async function witnessOps(account) {                    // every account_witness_vote of `account` for @hive3, oldest first
+  const LOW = 2 ** 12, out = [];
+  let start = -1;
+  for (let page = 0; page < 20; page++) {
+    let h; try { h = await client.call('account_history_api', 'get_account_history',
+      { account, start, limit: 1000, operation_filter_low: LOW, include_reversible: true }); } catch { break; }
+    const ops = (h && h.history) || [];
+    for (const [, o] of ops) {
+      const op = o.op.value || o.op[1];
+      if (op && op.account === account && op.witness === WITNESS) out.push({ t: ts(o.timestamp), approve: op.approve });
+    }
+    if (!ops.length || ops[0][0] <= 0) break;
+    start = ops[0][0] - 1;
+  }
+  return out.sort((a, b) => a.t - b.t);
 }
 
 async function blockAfter(t) {                            // first block with timestamp >= t
@@ -209,7 +236,8 @@ function addAutovote(list, account, days, now, why) {
   log(`${SEASON.name}, week ${week}: ${utc(wStart)} -> ${utc(wEnd)}  live=${LIVE}`);
 
   // 1. entrants and eligibility
-  const ent = await entrants();
+  const { set: ent, refs } = await entrants();
+  const history = readJSON(HISTORY_FILE, {});
   const elig = {}, excluded = {};
   for (const a of [...ent.keys()].sort()) {
     const e = await eligibility(a, wEnd);
@@ -233,7 +261,34 @@ function addAutovote(list, account, days, now, why) {
     }
   }
   for (const [a, e] of Object.entries(elig)) (grains[a] = grains[a] || []).push(...e.reblogs.map(id => `reblog:${id}`));
-  const count = Object.fromEntries(Object.entries(grains).map(([a, l]) => [a, Math.min(MAX_GRAINS, new Set(l).size)]));
+  const base = Object.fromEntries(Object.entries(grains).map(([a, l]) => [a, Math.min(MAX_GRAINS, new Set(l).size)]));
+
+  // 2b. witness bonus: +1 once per season for voting @hive3; referral points for bringing new witness voters
+  const props = await client.database.getDynamicGlobalProperties();
+  const hp = v => parseFloat(v) * parseFloat(props.total_vesting_fund_hive) / parseFloat(props.total_vesting_shares);
+  const bonus = {}, witnessPoints = [], referrals = [];
+  const awarded = new Set(history.witnessPoint || []), referred = new Set(history.referred || []);
+  const add = (a, n) => { bonus[a] = (bonus[a] || 0) + n; };
+  const eligList = Object.keys(elig);
+  for (let i = 0; i < eligList.length; i += 50)
+    for (const acc of await client.database.getAccounts(eligList.slice(i, i + 50)))
+      if (!awarded.has(acc.name) && acc.witness_votes.includes(WITNESS)) { add(acc.name, 1); awarded.add(acc.name); witnessPoints.push(acc.name); }
+  for (const [voter, referrer] of refs) {
+    if (referred.has(voter) || voter === referrer || !elig[referrer]) continue;
+    const ops = await witnessOps(voter);
+    if (!ops.length || ops.some(o => o.approve && o.t < SEASON.start)) continue;      // only voters new to @hive3
+    const last = ops[ops.length - 1];
+    if (!last.approve || last.t < wStart || last.t >= wEnd) continue;                  // counted in the week of the vote
+    const [acc] = await client.database.getAccounts([voter]);
+    if (!acc || !acc.witness_votes.includes(WITNESS)) continue;                        // still voting
+    const own = hp(acc.vesting_shares), tier = REFERRAL.find(([min]) => own >= min);
+    if (!tier) continue;
+    add(referrer, tier[1]); referred.add(voter);
+    referrals.push({ voter, referrer, hp: Math.round(own), size: tier[2], points: tier[1] });
+  }
+  history.witnessPoint = [...awarded]; history.referred = [...referred];
+  const count = {};
+  for (const a of new Set([...Object.keys(base), ...Object.keys(bonus)])) count[a] = (base[a] || 0) + (bonus[a] || 0);
 
   // 3. draw
   const block = await blockAfter(wEnd);
@@ -241,8 +296,7 @@ function addAutovote(list, account, days, now, why) {
   log(`block ${block.num} ${block.id}; winners: ${winners.map(w => w.account).join(', ') || '-'}`);
 
   // 4. monthly (after the last week of the season)
-  const history = readJSON(HISTORY_FILE, {});
-  history[`w${week}`] = { start: utc(wStart), end: utc(wEnd), grains: count, block, winners: winners.map(w => w.account) };
+  history[`w${week}`] = { start: utc(wStart), end: utc(wEnd), grains: count, bonus, referrals, block, winners: winners.map(w => w.account) };
   let monthly = [];
   if (week === SEASON.weeks) {
     const tot = {};
@@ -280,13 +334,18 @@ function addAutovote(list, account, days, now, why) {
     `Winner *r* (r = 0, 1, 2) = ticket \`sha256("${block.id}:r") mod total\`, over the grains sorted by account name; each winner leaves the pool before the next round.`, '',
     ...(monthly.length ? [`## 👑 Monthly Pollinators`, '', monthly.map((m, i) => `${i + 1}. **@${m.account}**: ${m.grains} grains, 30 days of auto-upvotes from @pollenpatron`).join('\n'), ''] : []),
     `## 🌼 Pollen grains`, '',
-    rows.length ? ['| Pollinator | Grains |', '|---|---|', ...rows.map(([a, n]) => `| @${a} | ${n} |`)].join('\n') : '_No grains this week._', '',
+    rows.length ? ['| Pollinator | Votes + reblogs | Witness bonus | Total |', '|---|---|---|---|',
+      ...rows.map(([a, n]) => `| @${a} | ${base[a] || 0} | ${bonus[a] || 0} | **${n}** |`)].join('\n') : '_No grains this week._', '',
+    `## 🗳️ Witness votes for @hive3`, '',
+    witnessPoints.length ? `+1 for voting @hive3 as witness: ${witnessPoints.map(a => '@' + a).join(', ')}.` : '_No new witness points this week._', '',
+    ...(referrals.length ? [['| New witness voter | Size | Brought by | Points |', '|---|---|---|---|',
+      ...referrals.map(r => `| @${r.voter} | ${r.size} (${r.hp.toLocaleString('en-US')} HP) | @${r.referrer} | +${r.points} |`)].join('\n'), ''] : []),
     `## 🍯 Honey back`, '',
     votes.length ? ['| Pollinator | Why | Post | Bee | Result |', '|---|---|---|---|---|',
       ...votes.map(v => `| @${v.account} | ${v.reason} | ${v.post ? `[link](/@${v.post})` : '-'} | ${v.bee ? '@' + v.bee : '-'} | ${v.result} |`)].join('\n') : '_Nobody reached 3 grains this week._', '',
     // not-eligible entries are only counted here (details stay in results.json): nobody gets named for a low reputation
     ...(Object.keys(excluded).length ? [`<sub>${Object.keys(excluded).length} entries not eligible this week (no reblog of a swarm post this week, reputation under ${MIN_REP}, account younger than ${MIN_AGE_D} days or inactive for ${ACTIVE_D} days).</sub>`, ''] : []),
-    `Want to join? Reply 🌼 under [the contest post](${contest}), reblog at least one swarm post a week (every reblog is a grain) and give a 100% upvote to the swarm posts you find useful.`, '',
+    `Want to join? Reply 🌼 under [the contest post](${contest}), reblog at least one swarm post a week (every reblog is a grain) give a 100% upvote to the swarm posts you find useful, and [vote @hive3 as witness](https://banksia.io/witnesses?search=hive3).`, '',
     `<sub>Counted from on-chain data by [pollen-cup.js](https://github.com/hiveb3/beecounter/blob/main/pollen-cup.js) (open source, AI-generated with Claude, reviewed by a human). Wrong number? Show me the transaction and I'll fix it in public.</sub>`, '',
     '---', '',
     `🗳️ [Vote @hive3 as witness](https://banksia.io/witnesses?search=hive3) · 🔁 Reblog · ⚔️ Want to help protect the hive? Join the warrior bee swarm: follow the [@pollenpatron trail](https://peakd.com/me/autovote) 🐝`, '',
@@ -300,6 +359,6 @@ function addAutovote(list, account, days, now, why) {
     tags: ['hive', 'curation', 'contest', 'burnpost', 'downvotes', 'community', 'statistics'],
     description: `Pollen Cup week ${week}: winners drawn with a Hive block hash, all pollen grains and Honey back votes.`,
   }, null, 1));
-  fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify({ week, block, count, winners, monthly, votes, excluded, grains }, null, 1));
+  fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify({ week, block, count, base, bonus, witnessPoints, referrals, winners, monthly, votes, excluded, grains }, null, 1));
   log(`draft ready: ${out}/post.md  (publish: ./approve.sh out/pollen-cup-w${week})`);
 })().then(() => process.exit(0)).catch(e => { console.error('ERROR', e.message || e); process.exit(1); });
