@@ -196,6 +196,7 @@ function draw(tickets, seed, k, excluded = new Set()) {   // tickets: [[account,
 function mana(acc) {
   const max = Number(acc.vesting_shares.split(' ')[0]) + Number(acc.received_vesting_shares.split(' ')[0])
     - Number(acc.delegated_vesting_shares.split(' ')[0]);
+  if (!(max > 0)) return 0;                              // empty account (e.g. delegations expired)
   const m = acc.voting_manabar, el = Date.now() / 1000 - m.last_update_time;
   return Math.min(100, (Number(m.current_mana) / 1e6 + max * el / 432000) / max * 100);
 }
@@ -349,7 +350,7 @@ function addAutovote(list, account, days, now, why) {
 
   // 6. draft of the results post (published by hand with approve.sh)
   const out = path.join(DIR, 'out', `pollen-cup-w${week}`); fs.mkdirSync(out, { recursive: true });
-  const rows = Object.entries(count).sort((x, y) => y[1] - x[1] || (x[0] < y[0] ? -1 : 1));
+  const rows = Object.entries(count).filter(([, n]) => n > 0).sort((x, y) => y[1] - x[1] || (x[0] < y[0] ? -1 : 1));
   const contest = `/hive-170283/@hive-3/${SEASON.posts[0][1]}`;
   const md = [
     `*${SEASON.name}, week ${week}: ${utc(wStart).slice(0, 10)} → ${utc(wEnd - 1000).slice(0, 10)} (UTC). Rules: [Pollinators wanted](${contest}).*`,
@@ -373,7 +374,7 @@ function addAutovote(list, account, days, now, why) {
       ...votes.map(v => `| @${v.account} | ${v.reason} | ${v.post ? `[link](/@${v.post})` : '-'} | ${v.bee ? '@' + v.bee : '-'} | ${v.pct || '-'} | ${v.result} |`)].join('\n') : '_Nobody reached 3 grains this week._', '',
     // not-eligible entries are only counted here (details stay in results.json): nobody gets named for a low reputation
     ...(Object.keys(excluded).length ? [`<sub>${Object.keys(excluded).length} entries not eligible this week (no reblog of a swarm post this week, reputation under ${MIN_REP}, account younger than ${MIN_AGE_D} days or inactive for ${ACTIVE_D} days).</sub>`, ''] : []),
-    `Want to join? Reply 🌼 under [the contest post](${contest}), reblog at least one swarm post a week (every reblog is a grain) give a 100% upvote to the swarm posts you find useful, and [vote @hive3 as witness](https://banksia.io/witnesses?search=hive3).`, '',
+    `Want to join? Reply 🌼 under [the contest post](${contest}), reblog at least one swarm post a week (every reblog is a grain), give a 100% upvote to the swarm posts you find useful, and [vote @hive3 as witness](https://banksia.io/witnesses?search=hive3).`, '',
     `<sub>Counted from on-chain data by [pollen-cup.js](https://github.com/hiveb3/beecounter/blob/main/pollen-cup.js) (open source, AI-generated with Claude, reviewed by a human). Wrong number? Show me the transaction and I'll fix it in public.</sub>`, '',
     '---', '',
     `🗳️ [Vote @hive3 as witness](https://banksia.io/witnesses?search=hive3) · 🔁 Reblog · ⚔️ Want to help protect the hive? Join the warrior bee swarm: follow the [@pollenpatron trail](https://peakd.com/me/autovote) 🐝`, '',
