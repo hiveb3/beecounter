@@ -6,6 +6,7 @@
 //   - entry: reply 🌼 under one of the contest posts (the chain is the register)
 //   - eligible: reputation >= 48, account older than 90 days, active in the last 30 days, not a swarm account
 //   - weekly condition: at least one reblog of a swarm root post made during the week and still in place
+//   - 1 pollen grain also for every reblog of a distinct swarm post made during the week (still in place)
 //   - 1 pollen grain = a 100% upvote on a swarm root post, cast while the post was less than 7 days old;
 //     distinct posts only, max 10 grains a week; removed or reduced votes don't count (current state is read)
 //   - Honey back: 3+ grains in a week -> one 100% vote from ONE swarm bee on the entrant's latest post
@@ -99,32 +100,35 @@ async function eligibility(account, now) {
   return { ok: !why, why, rep };
 }
 
-async function reblogged(account, from, to) {          // a reblog of a swarm post made in [from, to) and still in place
+async function reblogged(account, from, to) {          // reblogs of swarm posts made in [from, to) and still in place
   const LOW = 2 ** 18;                                  // operation filter: custom_json only
   let start = -1;
+  const found = new Set();
   for (let page = 0; page < 20; page++) {
     let h; try { h = await client.call('account_history_api', 'get_account_history',
-      { account, start, limit: 1000, operation_filter_low: LOW, include_reversible: true }); } catch { return null; }
+      { account, start, limit: 1000, operation_filter_low: LOW, include_reversible: true }); } catch { break; }
     const ops = (h && h.history) || [];
-    if (!ops.length) return null;
+    if (!ops.length) break;
     for (const [, o] of ops.slice().reverse()) {
       const t = ts(o.timestamp);
       if (t >= to) continue;
-      if (t < from) return null;
+      if (t < from) return [...found];
       const op = o.op.value || o.op[1];
       if (!op || op.id !== 'follow') continue;
       let j; try { j = JSON.parse(op.json); } catch { continue; }
       if (!Array.isArray(j) || j[0] !== 'reblog' || !j[1] || j[1].delete) continue;
       const { account: who, author, permlink } = j[1];
       if (who !== account || !FAMILY.includes(author)) continue;
+      const id = `${author}/${permlink}`;
+      if (found.has(id)) continue;
       const by = await client.call('condenser_api', 'get_reblogged_by', [author, permlink]).catch(() => []);
-      if (by.includes(account)) return `${author}/${permlink}`;
+      if (by.includes(account)) found.add(id);
     }
     const first = ops[0][0];
-    if (first <= 0 || ts(ops[0][1].timestamp) < from) return null;
+    if (first <= 0 || ts(ops[0][1].timestamp) < from) break;
     start = first - 1;
   }
-  return null;
+  return [...found];
 }
 
 async function blockAfter(t) {                            // first block with timestamp >= t
@@ -211,7 +215,7 @@ function addAutovote(list, account, days, now, why) {
     const e = await eligibility(a, wEnd);
     if (!e.ok) { excluded[a] = e.why; continue; }
     const rb = await reblogged(a, wStart, wEnd);
-    if (rb) elig[a] = { ...e, reblog: rb }; else excluded[a] = 'no reblog of a swarm post this week';
+    if (rb.length) elig[a] = { ...e, reblogs: rb }; else excluded[a] = 'no reblog of a swarm post this week';
   }
   log(`entrants: ${ent.size}, eligible: ${Object.keys(elig).length}`);
 
@@ -228,6 +232,7 @@ function addAutovote(list, account, days, now, why) {
       }
     }
   }
+  for (const [a, e] of Object.entries(elig)) (grains[a] = grains[a] || []).push(...e.reblogs.map(id => `reblog:${id}`));
   const count = Object.fromEntries(Object.entries(grains).map(([a, l]) => [a, Math.min(MAX_GRAINS, new Set(l).size)]));
 
   // 3. draw
@@ -281,7 +286,7 @@ function addAutovote(list, account, days, now, why) {
       ...votes.map(v => `| @${v.account} | ${v.reason} | ${v.post ? `[link](/@${v.post})` : '-'} | ${v.bee ? '@' + v.bee : '-'} | ${v.result} |`)].join('\n') : '_Nobody reached 3 grains this week._', '',
     // not-eligible entries are only counted here (details stay in results.json): nobody gets named for a low reputation
     ...(Object.keys(excluded).length ? [`<sub>${Object.keys(excluded).length} entries not eligible this week (no reblog of a swarm post this week, reputation under ${MIN_REP}, account younger than ${MIN_AGE_D} days or inactive for ${ACTIVE_D} days).</sub>`, ''] : []),
-    `Want to join? Reply 🌼 under [the contest post](${contest}), reblog at least one swarm post a week and give a 100% upvote to the swarm posts you find useful.`, '',
+    `Want to join? Reply 🌼 under [the contest post](${contest}), reblog at least one swarm post a week (every reblog is a grain) and give a 100% upvote to the swarm posts you find useful.`, '',
     `<sub>Counted from on-chain data by [pollen-cup.js](https://github.com/hiveb3/beecounter/blob/main/pollen-cup.js) (open source, AI-generated with Claude, reviewed by a human). Wrong number? Show me the transaction and I'll fix it in public.</sub>`, '',
     '---', '',
     `🗳️ [Vote @hive3 as witness](https://banksia.io/witnesses?search=hive3) · 🔁 Reblog · ⚔️ Want to help protect the hive? Join the warrior bee swarm: follow the [@pollenpatron trail](https://peakd.com/me/autovote) 🐝`, '',
