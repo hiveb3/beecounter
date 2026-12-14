@@ -17,6 +17,7 @@
 //     in the week of the vote; bonus points are outside the 10-grains cap and count as draw tickets
 //   - delegation bonus, every week: HP delegated to any swarm account, active at the count and made by Thursday
 //     00:00 UTC of that week: 100+ HP = 1, 1,000+ = 3, 10,000+ = 6, 100,000+ = 20 points (outside the 10-grains cap)
+//   - trail bonus, every week: +2 points while following the @pollenpatron curation trail on hive.vote
 //   - Honey back: 3+ grains in a week -> one vote from ONE swarm bee on the entrant's latest post
 //   - vote weight: shared out by the number of votes due, so the bees never drain: each bee spends at most
 //     BEE_BUDGET full votes per weekly run and never goes under MIN_MANA; weight = budget / votes due (1%..100%)
@@ -66,6 +67,8 @@ const WITNESS = 'hive3';
 const BOARD_URL = 'https://hiveb3.github.io/beetris/pollen-cup/';       // live leaderboard
 const DELEGATION = [[100000, 20], [10000, 6], [1000, 3], [100, 1]];                // HP delegated to the swarm -> points
 const DELEGATION_BY = 3 * DAY;                                                       // made by Thursday 00:00 UTC
+const TRAIL_POINTS = 2;                                                              // weekly, curation trail followers
+const TRAIL_API = 'https://new.hive.vote/api/accounts/pollenpatron/followers?kind=curation';
 const REFERRAL = [[500000, 20, 'whale'], [50000, 6, 'orca'], [5000, 3, 'dolphin']];   // own HP -> points                             // a bee votes only with at least 50% voting mana
 
 const NODES = ['https://api.hive.blog', 'https://api.deathwing.me', 'https://api.openhive.network'];
@@ -112,6 +115,9 @@ async function participants() {                           // everyone who did so
     await pg.end();
     rows.forEach(r => set.add(r.delegator));
   } catch (e) { log('delegators not read:', e.message); }
+  const trail = new Set();                                // @pollenpatron curation trail followers (hive.vote)
+  try { for (const f of await (await fetch(TRAIL_API)).json()) if (f.weight > 0) { trail.add(f.account); set.add(f.account); } }
+  catch (e) { log('trail followers not read:', e.message); }
   for (const [a, p] of SEASON.posts) {                    // referral declarations
     const d = await client.call('bridge', 'get_discussion', { author: a, permlink: p }).catch(() => null);
     if (!d) continue;
@@ -123,7 +129,7 @@ async function participants() {                           // everyone who did so
   }
   for (const [, r] of refs) set.add(r);
   for (const x of [...FAMILY, ...LEASE_EXCLUDE]) set.delete(x);
-  return { list: [...set].sort(), refs, posts };
+  return { list: [...set].sort(), refs, posts, trail };
 }
 
 const reblogCache = new Map(), stillCache = new Map();
@@ -310,18 +316,20 @@ async function scoreWeek(week, ctx, state) {
     add(a, tier[1]);
     delegations.push({ account: a, hp: Math.round(total), to: ok.map(d => d.delegatee), points: tier[1] });
   }
+  const trailers = [];
+  for (const a of Object.keys(elig)) if (ctx.trail.has(a)) { add(a, TRAIL_POINTS); trailers.push(a); }
   const count = {};
   for (const a of new Set([...Object.keys(base), ...Object.keys(bonus)])) count[a] = (base[a] || 0) + (bonus[a] || 0);
-  return { week, wStart, wEnd, count, base, bonus, canWin, witnessPoints, referrals, delegations, excluded, grains };
+  return { week, trailers, wStart, wEnd, count, base, bonus, canWin, witnessPoints, referrals, delegations, excluded, grains };
 }
 
 async function context() {
-  const { list, refs, posts } = await participants();
+  const { list, refs, posts, trail } = await participants();
   const accounts = {};
   for (let i = 0; i < list.length; i += 50) for (const a of await client.database.getAccounts(list.slice(i, i + 50))) accounts[a.name] = a;
   const props = await client.database.getDynamicGlobalProperties();
   log(`participants: ${list.length}, swarm posts: ${posts.length}`);
-  return { list, refs, posts, accounts, props, votes: new Map(), wops: new Map(), deleg: new Map() };
+  return { list, refs, posts, trail, accounts, props, votes: new Map(), wops: new Map(), deleg: new Map() };
 }
 
 // season standings up to now (used by the daily messages and the leaderboard)
@@ -349,7 +357,7 @@ async function main() {
   const history = readJSON(HISTORY_FILE, {});
   const state = { awarded: new Set(history.witnessPoint || []), referred: new Set(history.referred || []) };
   const sc = await scoreWeek(week, await context(), state);
-  const { count, base, bonus, canWin, witnessPoints, referrals, delegations, excluded, grains } = sc;
+  const { count, base, bonus, canWin, witnessPoints, referrals, delegations, excluded, grains, trailers } = sc;
   history.witnessPoint = [...state.awarded]; history.referred = [...state.referred];
   log(`with points: ${Object.keys(count).length}, can win (weekly reblog): ${canWin.size}`);
 
@@ -404,6 +412,7 @@ async function main() {
       ...rows.map(([a, n]) => `| @${a} | ${base[a] || 0} | ${bonus[a] || 0} | **${n}** |`)].join('\n') : '_No grains this week._', '',
     `## 🗳️ Witness votes and delegations`, '',
     witnessPoints.length ? `+1 for voting @hive3 as witness: ${witnessPoints.map(a => '@' + a).join(', ')}.` : '_No new witness points this week._', '',
+    ...(trailers.length ? [`+${TRAIL_POINTS} for following the [@pollenpatron curation trail](https://new.hive.vote/@pollenpatron): ${trailers.map(a => '@' + a).join(', ')}.`, ''] : []),
     ...(delegations.length ? ['**HP delegated to the swarm:**', '', '| Pollinator | HP delegated | To | Points |', '|---|---|---|---|',
       ...delegations.map(d => `| @${d.account} | ${d.hp.toLocaleString('en-US')} | ${d.to.map(t => '@' + t).join(', ')} | +${d.points} |`), ''] : []),
     ...(referrals.length ? [['| New witness voter | Size | Brought by | Points |', '|---|---|---|---|',
