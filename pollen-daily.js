@@ -38,15 +38,15 @@ function language(txt) {
 function message(l, r) {
   const { rank, of, total, week, canWin } = r;
   const T = {
-    en: [`🌼 **Pollen Cup**: you are **#${rank}** of ${of} pollinators, with **${total} points** this season (${week} this week). Thank you for helping the swarm!`,
+    en: [`🌼 **Pollen Cup**: you are **#${rank}** of ${of} pollinators, with **${total} ${total === 1 ? 'point' : 'points'}** this season (${week} this week). Thank you for helping the swarm!`,
       canWin ? `You're in this week's draw. 🏆` : `Reblog a swarm post this week to enter the draw. 🔁`,
       `📊 [Live leaderboard](${BOARD_URL}) · 📜 [Rules](${CONTEST}en)`,
       `<sub>Daily automated update from the hive3 swarm, 100% to @null. Reply "stop" and you won't get it again.</sub>`],
-    es: [`🌼 **Copa del Polen**: estás **#${rank}** de ${of} polinizadores, con **${total} puntos** en la temporada (${week} esta semana). ¡Gracias por ayudar al enjambre!`,
+    es: [`🌼 **Copa del Polen**: estás **#${rank}** de ${of} polinizadores, con **${total} ${total === 1 ? 'punto' : 'puntos'}** en la temporada (${week} esta semana). ¡Gracias por ayudar al enjambre!`,
       canWin ? `Estás en el sorteo de esta semana. 🏆` : `Rebloggeá un post del enjambre esta semana para entrar en el sorteo. 🔁`,
       `📊 [Clasificación en vivo](${BOARD_URL}) · 📜 [Reglas](${CONTEST}es)`,
       `<sub>Aviso diario automático del enjambre hive3, 100% a @null. Respondé "stop" y no lo vas a recibir más.</sub>`],
-    pt: [`🌼 **Copa do Pólen**: você está em **#${rank}** de ${of} polinizadores, com **${total} pontos** na temporada (${week} nesta semana). Obrigado por ajudar o enxame!`,
+    pt: [`🌼 **Copa do Pólen**: você está em **#${rank}** de ${of} polinizadores, com **${total} ${total === 1 ? 'ponto' : 'pontos'}** na temporada (${week} nesta semana). Obrigado por ajudar o enxame!`,
       canWin ? `Você está no sorteio desta semana. 🏆` : `Dê reblog em um post do enxame nesta semana para entrar no sorteio. 🔁`,
       `📊 [Classificação ao vivo](${BOARD_URL}) · 📜 [Regras](${CONTEST}pt)`,
       `<sub>Aviso diário automático do enxame hive3, 100% para @null. Responda "stop" e não receberá mais.</sub>`],
