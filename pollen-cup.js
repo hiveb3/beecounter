@@ -44,8 +44,8 @@ const SEASON = {
   start: Date.parse('2026-12-14T00:00:00Z'),     // Monday
   weeks: 4,                                       // ends Sunday 2027-01-10 23:59:59 UTC
   posts: [                                        // contest posts: replies with 🌼 = entry
-    ['hive-3', 'pollinators-wanted-en'], ['hive-3', 'pollinators-wanted-es'],
-    ['hive-3', 'pollinators-wanted-pt'], ['hive-3', 'pollinators-wanted-zh'],
+    ['hive3', 'pollinators-wanted-en'], ['hive3', 'pollinators-wanted-es'],
+    ['hive3', 'pollinators-wanted-pt'], ['hive3', 'pollinators-wanted-zh'],
   ],
 };
 const FAMILY = ['hive3', 'hive-170283', 'aibees', 'ai-bee', 'hive3.guard', 'beecounter', 'scoutbee', 'hivethree', 'hive-3',
@@ -351,7 +351,7 @@ function addAutovote(list, account, days, now, why) {
   // 6. draft of the results post (published by hand with approve.sh)
   const out = path.join(DIR, 'out', `pollen-cup-w${week}`); fs.mkdirSync(out, { recursive: true });
   const rows = Object.entries(count).filter(([, n]) => n > 0).sort((x, y) => y[1] - x[1] || (x[0] < y[0] ? -1 : 1));
-  const contest = `/hive-170283/@hive-3/${SEASON.posts[0][1]}`;
+  const contest = `/hive-170283/@${SEASON.posts[0][0]}/${SEASON.posts[0][1]}`;
   const md = [
     `*${SEASON.name}, week ${week}: ${utc(wStart).slice(0, 10)} → ${utc(wEnd - 1000).slice(0, 10)} (UTC). Rules: [Pollinators wanted](${contest}).*`,
     `*This post pays 100% to @null.*`, '',
