@@ -64,7 +64,7 @@ const HONEY_MAX_AGE = 6 * DAY;                   // never vote in the last 24 h 
 const MIN_MANA = 50;
 const BEE_BUDGET = 10;                           // full (100%) votes per bee per weekly run = 20% of its mana
 const WITNESS = 'hive3';
-const BOARD_URL = 'https://hiveb3.github.io/beetris/pollen-cup/';       // live leaderboard
+const BOARD_URL = 'https://hiveb3.github.io/pollenpatron/';             // live leaderboard (board.json published by pollen-board.js)
 const DELEGATION = [[100000, 20], [10000, 6], [1000, 3], [100, 1]];                // HP delegated to the swarm -> points
 const DELEGATION_BY = 3 * DAY;                                                       // made by Thursday 00:00 UTC
 const TRAIL_POINTS = 2;                                                              // weekly, curation trail followers
